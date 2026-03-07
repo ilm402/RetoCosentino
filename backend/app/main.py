@@ -6,6 +6,8 @@ FastAPI backend alineado al frontend v0
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
+from app.schemas.spectral_schemas import SpectralAnalysisOut, ToneGroupsResponse
+from app.services.spectral_analysis import analyze_slab_spectral, _tone_classifier
 from typing import List, Optional
 from datetime import datetime, timezone
 import uuid
