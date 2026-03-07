@@ -30,22 +30,43 @@ RetoCosentino/
 ## Setup y arranque
 
 ```bash
-# 1. Entrar al backend
+# 1. Configuración de Variables de Entorno (.env)
+En la carpeta `backend/`, crea un archivo llamado `.env` con el siguiente contenido:
+```env
+DATABASE_URL=postgresql://<usuario>:<password>@<host>:<puerto>/postgres
+```
+*Nota: Reemplaza con tus credenciales de Supabase o tu base de datos local.*
+
+# 2. Setup del Backend
+```bash
+# Entrar al backend
 cd backend
 
-# 2. Crear entorno virtual e instalar dependencias
+# Crear entorno virtual e instalar dependencias
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-# 2.5. Parar el proceso 8000 para asegurarnos que no este en uso
-Stop-Process -Id (Get-NetTCPConnection -LocalPort 8000).OwningProcess -Force
+# Generar datos de prueba realistas (108 planchas: 74 OK / 34 Defectuosas)
+python -c "from app.main import _seed_demo_data; _seed_demo_data()"
 
-# 3. Arrancar servidor
+# Arrancar servidor
 uvicorn app.main:app --reload --port 8000
+```
+*La documentación interactiva estará en [http://localhost:8000/docs](http://localhost:8000/docs)*
 
-# 4. Documentación interactiva
-# http://localhost:8000/docs
+# 3. Setup del Frontend
+```bash
+# Entrar al frontend
+cd ../frontend
+
+# Instalar dependencias
+npm install
+
+# Arrancar entorno de desarrollo
+npm run dev
+```
+*La aplicación estará en [http://localhost:3000](http://localhost:3000)*
 ```
 
 ---
