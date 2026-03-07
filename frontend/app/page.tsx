@@ -55,28 +55,20 @@ export default function HomePage() {
       <Header />
       
       <main className="container mx-auto px-4 py-8 space-y-8">
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <h1 className="text-2xl font-bold text-foreground">
-              Registro de Planchas
-            </h1>
-            <p className="text-muted-foreground mt-1">
-              Gestion y visualizacion de planchas Dekton® y Silestone®
-            </p>
-          </div>
-          <AddSlabDialog onAddSlab={handleAddSlab} />
+        <div>
+          <h1 className="text-2xl font-bold text-foreground">
+            Registro de Planchas
+          </h1>
+          <p className="text-muted-foreground mt-1">
+            Gestión y visualización de planchas Dekton® y Silestone® en tiempo real
+          </p>
         </div>
 
-        <StatsCards
-          total={slabs.length}
-          dektonCount={dektonCount}
-          silestoneCount={silestoneCount}
-          todayCount={todayCount}
-          okCount={okCount}
-          defectuosaCount={defectuosaCount}
+        <SlabGrid 
+          slabs={slabs} 
+          setSlabs={setSlabs} 
+          onAddSlab={handleAddSlab} 
         />
-
-        <SlabGrid slabs={slabs} setSlabs={setSlabs} />
       </main>
 
       <footer className="bg-[#1a1a1a] text-white/60 py-4 mt-8">

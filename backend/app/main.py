@@ -235,10 +235,11 @@ IMG = {
 }
 
 def _seed_demo_data():
-    from app.database import SessionLocal, Placa, Defecto, MaterialColor
+    from app.database import SessionLocal, Placa, Defecto, MaterialColor, EstadoPlaca, TipoMaterial, TipoDefecto
+    import random
     db = SessionLocal()
     try:
-        # 1. Seed Catalogo
+        # 1. Seed Catalogo (Siempre necesario para que el frontend tenga colores)
         if db.query(MaterialColor).count() == 0:
             for k, v in IMG.items():
                 tipo = "dekton" if k in ["kedar", "nebu", "evok"] else "silestone"
@@ -246,46 +247,73 @@ def _seed_demo_data():
                 db.add(MaterialColor(tipo=tipo, nombre=nombre, url_imagen=v))
             db.commit()
         
-        # 2. Seed Placas demo si está vacío
+        # 2. Seed Placas demo (Distribución Realista Solicitada: 108 total)
+        # 74 OK, 34 Defectuosas
+        # 63% Silestone (~68), 37% Dekton (~40)
         if db.query(Placa).count() == 0:
             from datetime import datetime, timedelta
             now = datetime.now()
             
-            placas_data = [
-                {"tipo": "dekton", "nombre": "Kedar", "estado": "ok", "lote": "L-101"},
-                {"tipo": "dekton", "nombre": "Nebu", "estado": "defectuosa", "lote": "L-102"},
-                {"tipo": "silestone", "nombre": "Romanticash", "estado": "ok", "lote": "L-103"},
-                {"tipo": "silestone", "nombre": "Jardinemerald", "estado": "defectuosa", "lote": "L-104"},
-                {"tipo": "dekton", "nombre": "Evok", "estado": "ok", "lote": "L-105"},
-                {"tipo": "dekton", "nombre": "Kedar", "estado": "ok", "lote": "L-106"},
-                {"tipo": "silestone", "nombre": "Calacattatova", "estado": "defectuosa", "lote": "L-107"},
-            ]
+            # Definir pools por material
+            colors_silestone = ["Romanticash", "Jardinemerald", "Bronzerivers", "Calacattatova"]
+            colors_dekton = ["Kedar", "Nebu", "Evok"]
             
-            for i, p in enumerate(placas_data):
-                fecha = (now - timedelta(days=i%3)).strftime("%d/%m/%Y")
+            # Preparar lista de estados (34 defectuosas repartidas)
+            estados = ([EstadoPlaca.OK] * 74) + ([EstadoPlaca.DEFECTUOSA] * 34)
+            random.shuffle(estados)
+            
+            # Preparar tipos de defectos (14 superficie, 10 estructural, 8 patron, 2 geometrico = 34)
+            defectos_pool = (
+                [TipoDefecto.SUPERFICIE] * 14 + 
+                [TipoDefecto.ESTRUCTURAL] * 10 + 
+                [TipoDefecto.PATRON] * 8 + 
+                [TipoDefecto.GEOMETRICO] * 2
+            )
+            random.shuffle(defectos_pool)
+            defect_idx = 0
+            
+            # Repartir materiales (68 Silestone, 40 Dekton)
+            materiales = ([TipoMaterial.SILESTONE] * 68) + ([TipoMaterial.DEKTON] * 40)
+            random.shuffle(materiales)
+            
+            for i in range(108):
+                mat = materiales[i]
+                status = estados[i]
+                color_name = random.choice(colors_silestone if mat == TipoMaterial.SILESTONE else colors_dekton)
+                
+                # Fecha aleatoria en los últimos 30 días
+                fecha_obj = now - timedelta(days=random.randint(0, 30))
+                fecha_str = fecha_obj.strftime("%d/%m/%Y")
+                hora_str = f"{random.randint(6, 22):02d}:{random.randint(0, 59):02d}"
+                
                 placa = Placa(
                     id=str(uuid.uuid4()),
-                    tipo=p["tipo"],
-                    nombre=p["nombre"],
-                    lote=p["lote"],
-                    tono="A1",
-                    estado=p["estado"],
-                    tamano="320x140",
-                    espesor=12,
-                    url_imagen=IMG.get(p["nombre"].lower(), list(IMG.values())[0]),
-                    fecha=fecha,
-                    hora="10:30"
+                    tipo=mat,
+                    nombre=color_name,
+                    lote=f"LOT-{random.randint(1000, 9999)}",
+                    tono=str(random.randint(1, 5)),
+                    estado=status,
+                    tamano=random.choice(["320x140", "320x80"]),
+                    espesor=random.choice([12, 20]),
+                    url_imagen=IMG.get(color_name.lower(), list(IMG.values())[0]),
+                    fecha=fecha_str,
+                    hora=hora_str
                 )
                 db.add(placa)
-                db.flush()
+                db.flush() # Para tener el ID para el defecto
                 
-                if p["estado"] == "defectuosa":
-                    # Añadir algunos defectos aleatorios
-                    tipos = ["superficie", "patron", "estructural"]
+                if status == EstadoPlaca.DEFECTUOSA:
+                    tipo_def = defectos_pool[defect_idx]
+                    defect_idx += 1
+                    
                     db.add(Defecto(
                         placa_id=placa.id,
-                        tipo_defecto=tipos[i % 3],
-                        x=100, y=100, ancho=50, alto=50, area=2500
+                        tipo_defecto=tipo_def,
+                        x=round(random.uniform(10, 300), 1),
+                        y=round(random.uniform(10, 130), 1),
+                        ancho=round(random.uniform(2, 15), 1),
+                        alto=round(random.uniform(2, 10), 1),
+                        area=round(random.uniform(10, 100), 1)
                     ))
             
             db.commit()

@@ -2,8 +2,8 @@
 
 import { useState } from "react"
 import Image from "next/image"
-import { 
-  Calendar, Clock, Palette, Package, CheckCircle2, AlertTriangle, 
+import {
+  Calendar, Clock, Palette, Package, CheckCircle2, AlertTriangle,
   MapPin, Ruler, ChevronDown, ChevronUp, Maximize2, Layers,
   Trash2, Edit2
 } from "lucide-react"
@@ -26,79 +26,71 @@ export function SlabCard({ slab, onDelete, onEdit }: SlabCardProps) {
   const sizeLabel = SLAB_SIZES.find(s => s.id === slab.size)?.label || slab.size
 
   return (
-    <Card className={`overflow-hidden transition-all hover:shadow-lg hover:scale-[1.02] border-0 shadow-md ${hasDefects ? "ring-2 ring-amber-400" : ""}`}>
-      <div className="relative aspect-[4/3] overflow-hidden">
+    <Card className={`overflow-hidden transition-all hover:shadow-lg hover:scale-[1.02] border-0 shadow-md group ${hasDefects ? "ring-2 ring-amber-400" : ""}`}>
+      <div className="relative aspect-square overflow-hidden">
         <Image
           src={slab.imageUrl}
           alt={`Plancha ${slab.lot}`}
           fill
-          className="object-cover"
+          className="object-cover transition-transform duration-500 group-hover:scale-110"
         />
-        <div className="absolute top-3 left-3 right-3 flex justify-between items-start">
+        {/* Gradient Overlay */}
+        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/20" />
+
+        {/* Top left: Status Badge (Icon only) */}
+        <div className="absolute top-3 left-3">
           <Badge
-            className={`${
-              slab.status === "ok"
-                ? "bg-emerald-600 hover:bg-emerald-700"
-                : "bg-amber-500 hover:bg-amber-600"
-            } text-white border-0`}
+            className={`${slab.status === "ok"
+                ? "bg-emerald-600/90 hover:bg-emerald-600"
+                : "bg-amber-500/90 hover:bg-amber-500"
+              } text-white border-0 backdrop-blur-sm p-1.5 rounded-full shadow-lg`}
           >
             {slab.status === "ok" ? (
-              <span className="flex items-center gap-1">
-                <CheckCircle2 className="h-3 w-3" />
-                OK
-              </span>
+              <CheckCircle2 className="h-4 w-4" />
             ) : (
-              <span className="flex items-center gap-1">
-                <AlertTriangle className="h-3 w-3" />
-                DEFECTUOSA
-              </span>
+              <AlertTriangle className="h-4 w-4" />
             )}
           </Badge>
-          
-          <div className="flex flex-col items-end gap-1.5">
-            <div className="flex gap-2">
-              <Badge
-                className={`${
-                  slab.type === "dekton"
-                    ? "bg-[#1a1a1a] hover:bg-[#333]"
-                    : "bg-[#4a5568] hover:bg-[#5a6578]"
-                } text-white border-0`}
-              >
-                {slab.type === "dekton" ? "DEKTON" : "SILESTONE"}
-              </Badge>
+        </div>
 
-              <Button
-                variant="secondary"
-                size="icon"
-                className="h-8 w-8 bg-white/90 hover:bg-white text-blue-600 rounded-full shadow-sm"
-                title="Editar"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onEdit?.(slab);
-                }}
-              >
-                <Edit2 className="h-4 w-4" />
-              </Button>
-              
-              <Button
-                variant="secondary"
-                size="icon"
-                className="h-8 w-8 bg-white/90 hover:bg-white text-red-600 rounded-full shadow-sm"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (window.confirm("¿Estás seguro de que quieres eliminar esta plancha?")) {
-                    onDelete?.(slab.id)
-                  }
-                }}
-                title="Eliminar"
-              >
-                <Trash2 className="h-4 w-4" />
-              </Button>
-            </div>
-            <div className="px-2 py-0.5 bg-white/90 rounded text-[10px] font-bold text-[#1a1a1a] shadow-sm uppercase">
-              {slab.name}
-            </div>
-          </div>
+        {/* Top right: Hover Actions */}
+        <div className="absolute top-3 right-3 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+          <Button
+            variant="secondary"
+            size="icon"
+            className="h-8 w-8 bg-white/90 hover:bg-white text-blue-600 rounded-full shadow-lg backdrop-blur-sm"
+            title="Editar"
+            onClick={(e) => {
+              e.stopPropagation();
+              onEdit?.(slab);
+            }}
+          >
+            <Edit2 className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="secondary"
+            size="icon"
+            className="h-8 w-8 bg-white/90 hover:bg-white text-red-600 rounded-full shadow-lg backdrop-blur-sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (window.confirm("¿Estás seguro de que quieres eliminar esta plancha?")) {
+                onDelete?.(slab.id)
+              }
+            }}
+            title="Eliminar"
+          >
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        </div>
+
+        {/* Bottom Left: Material & Color Overlay (Matching Catalog) */}
+        <div className="absolute bottom-3 left-3 flex flex-col pointer-events-none">
+          <span className="text-[10px] uppercase font-bold text-white/70 tracking-widest leading-none mb-0.5">
+            {slab.type}
+          </span>
+          <h3 className="text-white font-bold text-lg leading-tight uppercase">
+            {slab.name}
+          </h3>
         </div>
       </div>
       <CardContent className="p-4 space-y-3">
@@ -108,12 +100,12 @@ export function SlabCard({ slab, onDelete, onEdit }: SlabCardProps) {
             <span className="font-medium text-foreground">Lote: {slab.lot}</span>
           </div>
         </div>
-        
+
         <div className="flex items-center gap-2 text-sm">
           <Palette className="h-4 w-4 text-muted-foreground" />
           <span>Tono: <span className="font-medium">{slab.tone}</span></span>
         </div>
-        
+
         <div className="flex items-center gap-4 text-sm">
           <div className="flex items-center gap-2">
             <Maximize2 className="h-4 w-4 text-muted-foreground" />
@@ -137,7 +129,7 @@ export function SlabCard({ slab, onDelete, onEdit }: SlabCardProps) {
               </span>
               {showDefects ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             </button>
-            
+
             {showDefects && (
               <div className="space-y-2 mt-2">
                 {slab.defects!.map((defect, index) => (
@@ -162,7 +154,7 @@ export function SlabCard({ slab, onDelete, onEdit }: SlabCardProps) {
             )}
           </div>
         )}
-        
+
         <div className="flex items-center gap-4 text-xs text-muted-foreground border-t pt-3">
           <div className="flex items-center gap-1">
             <Calendar className="h-3 w-3" />
