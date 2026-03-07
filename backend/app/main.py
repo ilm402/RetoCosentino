@@ -47,7 +47,7 @@ def _placa_to_out(placa: Placa) -> dict:
     if placa.defectos:
         defects = [
             {
-                "type": d.tipo_defecto,
+                "type": d.tipo_defecto.value if hasattr(d.tipo_defecto, 'value') else d.tipo_defecto,
                 "coordinates": {
                     "x": d.x,
                     "y": d.y,
@@ -61,14 +61,14 @@ def _placa_to_out(placa: Placa) -> dict:
 
     return {
         "id": placa.id,
-        "type": placa.tipo,
+        "type": placa.tipo.value if hasattr(placa.tipo, 'value') else placa.tipo,
         "imageUrl": placa.url_imagen or "",
         "name": placa.nombre,
         "lot": placa.lote,
         "tone": placa.tono,
         "date": placa.fecha or "",
         "time": placa.hora or "",
-        "status": placa.estado,
+        "status": placa.estado.value if hasattr(placa.estado, 'value') else placa.estado,
         "size": placa.tamano,
         "thickness": placa.espesor,
         "defects": defects,
