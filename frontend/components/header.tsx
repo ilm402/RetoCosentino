@@ -3,7 +3,7 @@
 import Image from "next/image"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { Clock, LayoutList, Search, BookOpen } from "lucide-react"
+import { Clock, LayoutList, Search, BookOpen, BarChart3 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { cn } from "@/lib/utils"
 
@@ -40,6 +40,7 @@ export function Header() {
     { href: "/", label: "Registro", icon: LayoutList },
     { href: "/buscador", label: "Buscador", icon: Search },
     { href: "/catalogo", label: "Catálogo", icon: BookOpen },
+    { href: "/estadisticas", label: "Gráficas", icon: BarChart3 },
   ]
 
   return (

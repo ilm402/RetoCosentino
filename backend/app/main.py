@@ -6,8 +6,8 @@ FastAPI backend alineado al frontend v0
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
-from app.schemas.spectral_schemas import SpectralAnalysisOut, ToneGroupsResponse
-from app.services.spectral_analysis import analyze_slab_spectral, _tone_classifier
+from app.spectral_schemas import SpectralAnalysisOut, ToneGroupsResponse
+from app.spectral_analysis import analyze_slab_spectral, _tone_classifier
 from typing import List, Optional
 from datetime import datetime, timezone
 import uuid
@@ -178,11 +178,48 @@ def borrar_catalogo(item_id: str, db: Session = Depends(get_db)):
 
 @app.get("/estadisticas", tags=["Dashboard"])
 def estadisticas(db: Session = Depends(get_db)):
+    from sqlalchemy import func
+    from app.database import EstadoPlaca, TipoDefecto
+    
+    # 1. Totales básicos
+    total_placas = db.query(Placa).count()
+    total_defectos = db.query(Defecto).count()
+    
+    # 2. Producción por día
+    # Normalizamos el nombre del campo para el frontend
+    produccion_raw = db.query(
+        Placa.fecha, 
+        func.count(Placa.id).label("total")
+    ).group_by(Placa.fecha).order_by(Placa.fecha).all()
+    
+    # 3. Distribución por tipo de material
+    materiales = [
+        {"name": "Dekton", "value": db.query(Placa).filter(Placa.tipo == "dekton").count()},
+        {"name": "Silestone", "value": db.query(Placa).filter(Placa.tipo == "silestone").count()}
+    ]
+    
+    # 4. Distribución de tipos de defectos (usando .value para asegurar strings en el JSON)
+    defectos_dist = db.query(
+        Defecto.tipo_defecto,
+        func.count(Defecto.id).label("count")
+    ).group_by(Defecto.tipo_defecto).all()
+    
+    # 5. Calidad (OK vs Defectuosa)
+    calidad = [
+        {"name": "OK", "value": db.query(Placa).filter(Placa.estado == EstadoPlaca.OK).count()},
+        {"name": "Defectuosa", "value": db.query(Placa).filter(Placa.estado == EstadoPlaca.DEFECTUOSA).count()}
+    ]
+
     return {
-        "total": db.query(Placa).count(),
-        "dekton": db.query(Placa).filter(Placa.tipo == "dekton").count(),
-        "silestone": db.query(Placa).filter(Placa.tipo == "silestone").count(),
-        "defectos": db.query(Defecto).count()
+        "resumen": {
+            "total_placas": total_placas,
+            "total_defectos": total_defectos,
+            "ratio_defectos": round(total_defectos / total_placas, 2) if total_placas > 0 else 0
+        },
+        "produccion": [{"fecha": p[0] if p[0] else "S/F", "total": p[1]} for p in produccion_raw],
+        "materiales": materiales,
+        "defectos": [{"tipo": str(d[0].value if hasattr(d[0], 'value') else d[0]), "total": d[1]} for d in defectos_dist],
+        "calidad": calidad
     }
 
 # ─── Seeding ─────────────────────────────────────────────────────────
@@ -198,14 +235,59 @@ IMG = {
 }
 
 def _seed_demo_data():
-    from app.database import SessionLocal
+    from app.database import SessionLocal, Placa, Defecto, MaterialColor
     db = SessionLocal()
     try:
+        # 1. Seed Catalogo
         if db.query(MaterialColor).count() == 0:
             for k, v in IMG.items():
                 tipo = "dekton" if k in ["kedar", "nebu", "evok"] else "silestone"
                 nombre = k.capitalize()
                 db.add(MaterialColor(tipo=tipo, nombre=nombre, url_imagen=v))
+            db.commit()
+        
+        # 2. Seed Placas demo si está vacío
+        if db.query(Placa).count() == 0:
+            from datetime import datetime, timedelta
+            now = datetime.now()
+            
+            placas_data = [
+                {"tipo": "dekton", "nombre": "Kedar", "estado": "ok", "lote": "L-101"},
+                {"tipo": "dekton", "nombre": "Nebu", "estado": "defectuosa", "lote": "L-102"},
+                {"tipo": "silestone", "nombre": "Romanticash", "estado": "ok", "lote": "L-103"},
+                {"tipo": "silestone", "nombre": "Jardinemerald", "estado": "defectuosa", "lote": "L-104"},
+                {"tipo": "dekton", "nombre": "Evok", "estado": "ok", "lote": "L-105"},
+                {"tipo": "dekton", "nombre": "Kedar", "estado": "ok", "lote": "L-106"},
+                {"tipo": "silestone", "nombre": "Calacattatova", "estado": "defectuosa", "lote": "L-107"},
+            ]
+            
+            for i, p in enumerate(placas_data):
+                fecha = (now - timedelta(days=i%3)).strftime("%d/%m/%Y")
+                placa = Placa(
+                    id=str(uuid.uuid4()),
+                    tipo=p["tipo"],
+                    nombre=p["nombre"],
+                    lote=p["lote"],
+                    tono="A1",
+                    estado=p["estado"],
+                    tamano="320x140",
+                    espesor=12,
+                    url_imagen=IMG.get(p["nombre"].lower(), list(IMG.values())[0]),
+                    fecha=fecha,
+                    hora="10:30"
+                )
+                db.add(placa)
+                db.flush()
+                
+                if p["estado"] == "defectuosa":
+                    # Añadir algunos defectos aleatorios
+                    tipos = ["superficie", "patron", "estructural"]
+                    db.add(Defecto(
+                        placa_id=placa.id,
+                        tipo_defecto=tipos[i % 3],
+                        x=100, y=100, ancho=50, alto=50, area=2500
+                    ))
+            
             db.commit()
     finally:
         db.close()
