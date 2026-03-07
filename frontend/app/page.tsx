@@ -5,7 +5,7 @@ import { Header } from "@/components/header"
 import { StatsCards } from "@/components/stats-cards"
 import { SlabGrid } from "@/components/slab-grid"
 import { AddSlabDialog } from "@/components/add-slab-dialog"
-import { fetchPlacas, crearPlaca } from "@/lib/api"
+import { fetchPlacas } from "@/lib/api"
 import { mockSlabs as fallbackSlabs } from "@/lib/mock-data"
 import type { Slab } from "@/lib/types"
 
@@ -16,7 +16,10 @@ export default function HomePage() {
   useEffect(() => {
     fetchPlacas()
       .then(setSlabs)
-      .catch(() => setSlabs(fallbackSlabs))  // fallback a datos mock si la API falla
+      .catch((err) => {
+        console.error("API Error:", err)
+        setSlabs(fallbackSlabs)
+      })
       .finally(() => setLoading(false))
   }, [])
 
@@ -26,14 +29,8 @@ export default function HomePage() {
     year: "numeric",
   })
 
-  const handleAddSlab = async (newSlab: Slab) => {
-    try {
-      const saved = await crearPlaca(newSlab)
-      setSlabs(prev => [saved, ...prev])
-    } catch {
-      // Si falla la API, al menos lo añadimos localmente
-      setSlabs(prev => [newSlab, ...prev])
-    }
+  const handleAddSlab = (newSlab: Slab) => {
+    setSlabs(prev => [newSlab, ...prev])
   }
 
   const dektonCount = slabs.filter((s) => s.type === "dekton").length
@@ -45,7 +42,10 @@ export default function HomePage() {
   if (loading) {
     return (
       <div className="min-h-screen bg-[#f5f5f5] flex items-center justify-center">
-        <p className="text-muted-foreground">Cargando planchas...</p>
+        <div className="text-center space-y-4">
+          <div className="animate-spin h-8 w-8 border-4 border-[#1a1a1a] border-t-transparent rounded-full mx-auto" />
+          <p className="text-muted-foreground animate-pulse">Sincronizando con Supabase...</p>
+        </div>
       </div>
     )
   }
@@ -61,7 +61,7 @@ export default function HomePage() {
               Registro de Planchas
             </h1>
             <p className="text-muted-foreground mt-1">
-              Gestion y visualizacion de planchas Dekton y Silestone
+              Gestion y visualizacion de planchas Dekton® y Silestone®
             </p>
           </div>
           <AddSlabDialog onAddSlab={handleAddSlab} />
@@ -76,12 +76,12 @@ export default function HomePage() {
           defectuosaCount={defectuosaCount}
         />
 
-        <SlabGrid slabs={slabs} />
+        <SlabGrid slabs={slabs} setSlabs={setSlabs} />
       </main>
 
       <footer className="bg-[#1a1a1a] text-white/60 py-4 mt-8">
         <div className="container mx-auto px-4 text-center text-sm">
-          <p>Cosentino - Sistema de Registro de Planchas</p>
+          <p>Cosentino - Calidad Visión Artificial</p>
         </div>
       </footer>
     </div>

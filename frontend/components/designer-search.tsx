@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { cn } from "@/lib/utils"
 import type { Slab, SlabType, SlabSizeId, DektonThickness, SilestoneThickness } from "@/lib/types"
 import { SLAB_SIZES, DEKTON_THICKNESSES, SILESTONE_THICKNESSES } from "@/lib/types"
+import { fetchCatalogo } from "@/lib/api"
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -222,8 +223,18 @@ export function DesignerSearch({ slabs }: DesignerSearchProps) {
   const [slabSize, setSlabSize] = useState<SlabSizeId>("320x140")
   const [thickness, setThickness] = useState<string>("all")
   const [defectFilter, setDefectFilter] = useState<DefectFilterType>("all")
+  const [colorFilter, setColorFilter] = useState<string | "all">("all")
+  const [availableColors, setAvailableColors] = useState<any[]>([])
   const [activeTool, setActiveTool] = useState<Tool>("rect")
   const [shapes, setShapes] = useState<Shape[]>([])
+
+  // Fetch available colors when material changes
+  useEffect(() => {
+    fetchCatalogo(materialType)
+      .then(setAvailableColors)
+      .catch(console.error)
+    setColorFilter("all")
+  }, [materialType])
 
   // Drawing state
   const [isDrawing, setIsDrawing] = useState(false)
@@ -474,6 +485,9 @@ export function DesignerSearch({ slabs }: DesignerSearchProps) {
       if (thickness !== "all" && slab.thickness !== Number(thickness)) return false
       if (defectFilter === "ok" && slab.status !== "ok") return false
       if (defectFilter === "defectuosa" && slab.status !== "defectuosa") return false
+      
+      // Color filter
+      if (colorFilter !== "all" && slab.name?.toLowerCase() !== colorFilter.toLowerCase()) return false
 
       const defects = slab.defects?.map(d => d.coordinates) ?? []
 
@@ -522,6 +536,19 @@ export function DesignerSearch({ slabs }: DesignerSearchProps) {
                   <Label htmlFor="silestone" className="cursor-pointer">Silestone</Label>
                 </div>
               </RadioGroup>
+            </div>
+
+            <div className="space-y-3">
+              <Label className="text-sm font-medium">Color / Modelo</Label>
+              <Select value={colorFilter} onValueChange={setColorFilter}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todos los colores</SelectItem>
+                  {availableColors.map(c => (
+                    <SelectItem key={c.id} value={c.nombre}>{c.nombre}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-3">
@@ -745,7 +772,7 @@ export function DesignerSearch({ slabs }: DesignerSearchProps) {
                       </div>
                       <div className="flex items-center gap-2 text-sm text-muted-foreground">
                         <Palette className="h-4 w-4" />
-                        <span>{slab.tone}</span>
+                        <span>{slab.name} - <span className="opacity-70 font-normal">Tono {slab.tone}</span></span>
                       </div>
                       <div className="flex items-center gap-3 text-xs text-muted-foreground">
                         <span className="flex items-center gap-1">

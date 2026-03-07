@@ -2,17 +2,24 @@
 
 import { useState } from "react"
 import Image from "next/image"
-import { Calendar, Clock, Palette, Package, CheckCircle2, AlertTriangle, MapPin, Ruler, ChevronDown, ChevronUp, Maximize2, Layers } from "lucide-react"
+import { 
+  Calendar, Clock, Palette, Package, CheckCircle2, AlertTriangle, 
+  MapPin, Ruler, ChevronDown, ChevronUp, Maximize2, Layers,
+  Trash2, Edit2
+} from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import type { Slab } from "@/lib/types"
 import { DEFECT_LABELS, SLAB_SIZES } from "@/lib/types"
 
 interface SlabCardProps {
   slab: Slab
+  onDelete?: (id: string) => void
+  onEdit?: (slab: Slab) => void
 }
 
-export function SlabCard({ slab }: SlabCardProps) {
+export function SlabCard({ slab, onDelete, onEdit }: SlabCardProps) {
   const [showDefects, setShowDefects] = useState(false)
   const hasDefects = slab.status === "defectuosa" && slab.defects && slab.defects.length > 0
   const totalDefectArea = slab.defects?.reduce((sum, d) => sum + d.area, 0) || 0
@@ -47,15 +54,51 @@ export function SlabCard({ slab }: SlabCardProps) {
               </span>
             )}
           </Badge>
-          <Badge
-            className={`${
-              slab.type === "dekton"
-                ? "bg-[#1a1a1a] hover:bg-[#333]"
-                : "bg-[#4a5568] hover:bg-[#5a6578]"
-            } text-white border-0`}
-          >
-            {slab.type === "dekton" ? "DEKTON" : "SILESTONE"}
-          </Badge>
+          
+          <div className="flex flex-col items-end gap-1.5">
+            <div className="flex gap-2">
+              <Badge
+                className={`${
+                  slab.type === "dekton"
+                    ? "bg-[#1a1a1a] hover:bg-[#333]"
+                    : "bg-[#4a5568] hover:bg-[#5a6578]"
+                } text-white border-0`}
+              >
+                {slab.type === "dekton" ? "DEKTON" : "SILESTONE"}
+              </Badge>
+
+              <Button
+                variant="secondary"
+                size="icon"
+                className="h-8 w-8 bg-white/90 hover:bg-white text-blue-600 rounded-full shadow-sm"
+                title="Editar"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEdit?.(slab);
+                }}
+              >
+                <Edit2 className="h-4 w-4" />
+              </Button>
+              
+              <Button
+                variant="secondary"
+                size="icon"
+                className="h-8 w-8 bg-white/90 hover:bg-white text-red-600 rounded-full shadow-sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (window.confirm("¿Estás seguro de que quieres eliminar esta plancha?")) {
+                    onDelete?.(slab.id)
+                  }
+                }}
+                title="Eliminar"
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="px-2 py-0.5 bg-white/90 rounded text-[10px] font-bold text-[#1a1a1a] shadow-sm uppercase">
+              {slab.name}
+            </div>
+          </div>
         </div>
       </div>
       <CardContent className="p-4 space-y-3">

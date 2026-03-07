@@ -1,8 +1,9 @@
 "use client"
 
-import { useState, useCallback } from "react"
+import { useState, useCallback, useEffect } from "react"
+import Image from "next/image"
 import { useDropzone } from "react-dropzone"
-import { X, Upload, Image as ImageIcon, Plus, Loader2 } from "lucide-react"
+import { X, Upload, Image as ImageIcon, Plus, Loader2, Check } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -10,364 +11,330 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Checkbox } from "@/components/ui/checkbox"
+import { cn } from "@/lib/utils"
 import type { Slab, SlabType, SlabStatus, SlabSizeId, SlabThickness, DefectType, Defect } from "@/lib/types"
 import { SLAB_SIZES, DEKTON_THICKNESSES, SILESTONE_THICKNESSES, DEFECT_LABELS } from "@/lib/types"
-import { crearPlaca } from "@/lib/api"
+import { crearPlaca, fetchCatalogo } from "@/lib/api"
 
 interface AddSlabDialogProps {
   onAddSlab: (slab: Slab) => void
+  slab?: Slab
+  mode?: "add" | "edit"
+  trigger?: React.ReactNode
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
-export function AddSlabDialog({ onAddSlab }: AddSlabDialogProps) {
-  const [open, setOpen] = useState(false)
+export function AddSlabDialog({ onAddSlab, slab, mode = "add", trigger, open: externalOpen, onOpenChange }: AddSlabDialogProps) {
+  const [internalOpen, setInternalOpen] = useState(false)
+  const open = externalOpen !== undefined ? externalOpen : internalOpen
+  const setOpen = onOpenChange !== undefined ? onOpenChange : setInternalOpen
+  
   const [isSubmitting, setIsSubmitting] = useState(false)
   
   // Form state
-  const [imageFile, setImageFile] = useState<File | null>(null)
-  const [imagePreview, setImagePreview] = useState<string | null>(null)
-  const [type, setType] = useState<SlabType>("dekton")
-  const [lot, setLot] = useState("")
-  const [tone, setTone] = useState("")
-  const [size, setSize] = useState<SlabSizeId>("320x140")
-  const [thickness, setThickness] = useState<string>("")
-  const [status, setStatus] = useState<SlabStatus>("ok")
-  const [hasDefects, setHasDefects] = useState(false)
-  const [defects, setDefects] = useState<Partial<Defect>[]>([])
+  const [type, setType] = useState<SlabType>(slab?.type || "dekton")
+  const [colors, setColors] = useState<any[]>([])
+  const [selectedColor, setSelectedColor] = useState<any | null>(null)
+  const [lot, setLot] = useState(slab?.lot || "")
+  const [tone, setTone] = useState(slab?.tone || "")
+  const [size, setSize] = useState<SlabSizeId>(slab?.size as SlabSizeId || "320x140")
+  const [thickness, setThickness] = useState<string>(slab?.thickness?.toString() || "")
+  const [status, setStatus] = useState<SlabStatus>(slab?.status || "ok")
+  const [hasDefects, setHasDefects] = useState(!!slab?.defects?.length)
+  const [defects, setDefects] = useState<Partial<Defect>[]>(slab?.defects || [])
 
   const thicknessOptions = type === "dekton" ? DEKTON_THICKNESSES : SILESTONE_THICKNESSES
 
-  const onDrop = useCallback((acceptedFiles: File[]) => {
-    const file = acceptedFiles[0]
-    if (file) {
-      setImageFile(file)
-      const reader = new FileReader()
-      reader.onload = () => setImagePreview(reader.result as string)
-      reader.readAsDataURL(file)
-    }
-  }, [])
-
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    onDrop,
-    accept: { "image/*": [".jpeg", ".jpg", ".png", ".webp"] },
-    maxFiles: 1,
-  })
-
-  const resetForm = () => {
-    setImageFile(null)
-    setImagePreview(null)
-    setType("dekton")
-    setLot("")
-    setTone("")
-    setSize("320x140")
-    setThickness("")
-    setStatus("ok")
-    setHasDefects(false)
-    setDefects([])
-  }
+  // Load colors from backend
+  useEffect(() => {
+    fetchCatalogo(type).then(newColors => {
+      setColors(newColors)
+      // If editing, find the color in the list
+      if (slab && mode === "edit") {
+        const found = newColors.find(c => c.nombre === slab.name)
+        if (found) setSelectedColor(found)
+      }
+    }).catch(console.error)
+  }, [type, slab, mode])
 
   const addDefect = () => {
     setDefects([...defects, { type: "superficie", coordinates: { x: 0, y: 0, width: 10, height: 10 }, area: 0 }])
-  }
-
-  const updateDefect = (index: number, field: string, value: unknown) => {
-    const updated = [...defects]
-    if (field === "type") {
-      updated[index] = { ...updated[index], type: value as DefectType }
-    } else if (field === "x" || field === "y" || field === "width" || field === "height") {
-      updated[index] = {
-        ...updated[index],
-        coordinates: {
-          ...updated[index].coordinates!,
-          [field]: Number(value),
-        },
-      }
-    } else if (field === "area") {
-      updated[index] = { ...updated[index], area: Number(value) }
-    }
-    setDefects(updated)
   }
 
   const removeDefect = (index: number) => {
     setDefects(defects.filter((_, i) => i !== index))
   }
 
-  const isFormValid = () => {
-    if (!imageFile || !lot.trim() || !thickness) return false
-    const toneNum = parseFloat(tone)
-    if (isNaN(toneNum) || toneNum < 0 || toneNum > 10) return false
-    if (hasDefects && defects.length > 0) {
-      return defects.every(d => d.type && d.coordinates && d.area !== undefined && d.area > 0)
+  const updateDefect = (index: number, field: string, value: any) => {
+    const newDefects = [...defects]
+    if (field.includes(".")) {
+      const [parent, child] = field.split(".")
+      newDefects[index] = {
+        ...newDefects[index],
+        [parent]: {
+          ...(newDefects[index][parent as keyof Partial<Defect>] as any),
+          [child]: value
+        }
+      }
+    } else {
+      newDefects[index] = { ...newDefects[index], [field]: value }
     }
-    return true
+    setDefects(newDefects)
   }
 
-  const handleSubmit = async () => {
-    if (!isFormValid()) return
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!selectedColor) {
+      alert("Por favor selecciona un color")
+      return
+    }
     
     setIsSubmitting(true)
     
-    // Simulate upload delay
-    await new Promise(resolve => setTimeout(resolve, 500))
-    
     const now = new Date()
-    const newSlab: Slab = {
-      id: `manual-${Date.now()}`,
+    const slabData: Slab = {
+      id: mode === "edit" ? slab!.id : Math.random().toString(36).substr(2, 9),
       type,
-      imageUrl: imagePreview || "",
-      lot: lot.trim(),
-      tone: tone.trim(),
-      date: now.toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric" }),
-      time: now.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }),
-      status: hasDefects ? "defectuosa" : "ok",
+      name: selectedColor.nombre,
+      imageUrl: selectedColor.url_imagen,
+      lot,
+      tone,
+      date: mode === "edit" ? slab!.date : now.toLocaleDateString("es-ES"),
+      time: mode === "edit" ? slab!.time : now.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }),
+      status: hasDefects ? "defectuosa" : status,
       size,
       thickness: Number(thickness) as SlabThickness,
-      defects: hasDefects ? defects as Defect[] : undefined,
+      defects: hasDefects ? (defects as Defect[]) : undefined,
     }
-    
-    onAddSlab(newSlab)
-    setIsSubmitting(false)
-    resetForm()
-    setOpen(false)
+
+    try {
+      if (mode === "edit") {
+        const { actualizarPlaca } = await import("@/lib/api")
+        await actualizarPlaca(slab!.id, slabData)
+      } else {
+        await crearPlaca(slabData)
+      }
+      
+      onAddSlab(slabData)
+      setOpen(false)
+      
+      if (mode === "add") {
+        setLot("")
+        setTone("")
+        setThickness("")
+        setHasDefects(false)
+        setDefects([])
+        setSelectedColor(null)
+      }
+    } catch (error) {
+      console.error("Error saving slab:", error)
+      alert("Error al guardar en el servidor.")
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) resetForm() }}>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button className="bg-[#1a1a1a] hover:bg-[#333] text-white">
-          <Plus className="h-4 w-4 mr-2" />
-          Añadir plancha
-        </Button>
+        {trigger || (
+          <Button className="bg-[#1a1a1a] hover:bg-[#333] text-white gap-2">
+            <Plus className="h-4 w-4" />
+            Nueva Plancha
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Añadir nueva plancha</DialogTitle>
+          <DialogTitle>{mode === "edit" ? "Editar Plancha" : "Registrar Nueva Plancha"}</DialogTitle>
         </DialogHeader>
         
-        <div className="space-y-6 py-4">
-          {/* Image upload */}
-          <div className="space-y-2">
-            <Label>Foto de la plancha *</Label>
-            {imagePreview ? (
-              <div className="relative aspect-video rounded-lg overflow-hidden border">
-                <img src={imagePreview} alt="Preview" className="w-full h-full object-cover" />
-                <button
-                  onClick={() => { setImageFile(null); setImagePreview(null) }}
-                  className="absolute top-2 right-2 p-1 bg-black/50 rounded-full hover:bg-black/70 transition-colors"
-                >
-                  <X className="h-4 w-4 text-white" />
-                </button>
+        <form onSubmit={handleSubmit} className="space-y-6 pt-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Left Column: Essential Info */}
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label>Tipo de Material</Label>
+                <RadioGroup value={type} onValueChange={(v) => setType(v as SlabType)} className="flex gap-4">
+                  <div className="flex items-center space-x-2">
+                    <RadioGroupItem value="dekton" id="dekton-new" />
+                    <Label htmlFor="dekton-new" className="cursor-pointer">Dekton</Label>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <RadioGroupItem value="silestone" id="silestone-new" />
+                    <Label htmlFor="silestone-new" className="cursor-pointer">Silestone</Label>
+                  </div>
+                </RadioGroup>
               </div>
-            ) : (
-              <div
-                {...getRootProps()}
-                className={`border-2 border-dashed rounded-lg p-8 text-center cursor-pointer transition-colors ${
-                  isDragActive ? "border-blue-500 bg-blue-50" : "border-border hover:border-foreground/50"
-                }`}
-              >
-                <input {...getInputProps()} />
-                <Upload className="h-10 w-10 mx-auto mb-4 text-muted-foreground" />
-                <p className="text-sm text-muted-foreground">
-                  {isDragActive ? "Suelta la imagen aquí" : "Arrastra una imagen o haz clic para seleccionar"}
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">JPG, PNG, WEBP</p>
-              </div>
-            )}
-          </div>
 
-          {/* Material type */}
-          <div className="space-y-2">
-            <Label>Tipo de material *</Label>
-            <RadioGroup value={type} onValueChange={(v) => { setType(v as SlabType); setThickness("") }} className="flex gap-6">
-              <div className="flex items-center space-x-2">
-                <RadioGroupItem value="dekton" id="add-dekton" />
-                <Label htmlFor="add-dekton" className="cursor-pointer">Dekton</Label>
-              </div>
-              <div className="flex items-center space-x-2">
-                <RadioGroupItem value="silestone" id="add-silestone" />
-                <Label htmlFor="add-silestone" className="cursor-pointer">Silestone</Label>
-              </div>
-            </RadioGroup>
-          </div>
-
-          {/* Lot and Tone */}
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="lot">Lote *</Label>
-              <Input
-                id="lot"
-                value={lot}
-                onChange={(e) => setLot(e.target.value)}
-                placeholder={type === "dekton" ? "DK-2024-XXX" : "SL-2024-XXX"}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="tone">Tono (0 – 10) *</Label>
-              <Input
-                id="tone"
-                type="number"
-                min={0}
-                max={10}
-                step={0.1}
-                value={tone}
-                onChange={(e) => setTone(e.target.value)}
-                placeholder="0 – 10"
-              />
-            </div>
-          </div>
-
-          {/* Size and Thickness */}
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>Tamaño *</Label>
-              <Select value={size} onValueChange={(v) => setSize(v as SlabSizeId)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {SLAB_SIZES.map(s => (
-                    <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>
+              <div className="space-y-2">
+                <Label>Color / Modelo</Label>
+                <div className="grid grid-cols-3 gap-2">
+                  {colors.map((color) => (
+                    <button
+                      key={color.id}
+                      type="button"
+                      onClick={() => setSelectedColor(color)}
+                      className={cn(
+                        "relative aspect-square rounded-lg overflow-hidden border-2 transition-all",
+                        selectedColor?.id === color.id ? "border-blue-600 ring-2 ring-blue-100" : "border-transparent hover:border-gray-200"
+                      )}
+                    >
+                      <Image src={color.url_imagen} alt={color.nombre} fill className="object-cover" />
+                      <div className="absolute inset-0 bg-black/20 flex flex-col items-center justify-end p-1">
+                        <span className="text-[10px] font-bold text-white text-center leading-tight drop-shadow-md">
+                          {color.nombre}
+                        </span>
+                      </div>
+                      {selectedColor?.id === color.id && (
+                        <div className="absolute top-1 right-1 bg-blue-600 rounded-full p-0.5">
+                          <Check className="h-3 w-3 text-white" />
+                        </div>
+                      )}
+                    </button>
                   ))}
-                </SelectContent>
-              </Select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="lot">Número de Lote</Label>
+                  <Input id="lot" placeholder="Lote" value={lot} onChange={(e) => setLot(e.target.value)} required />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="tone">Tono (1-10)</Label>
+                  <Input id="tone" placeholder="Tono" value={tone} onChange={(e) => setTone(e.target.value)} required />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="size">Tamaño (cm)</Label>
+                  <Select value={size} onValueChange={(v) => setSize(v as SlabSizeId)}>
+                    <SelectTrigger id="size">
+                      <SelectValue placeholder="Tamaño" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {SLAB_SIZES.map((s) => (
+                        <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="thickness">Espesor (mm)</Label>
+                  <Select value={thickness} onValueChange={setThickness}>
+                    <SelectTrigger id="thickness">
+                      <SelectValue placeholder="Espesor" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {thicknessOptions.map((t) => (
+                        <SelectItem key={t} value={t.toString()}>{t} mm</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
             </div>
-            <div className="space-y-2">
-              <Label>Grosor *</Label>
-              <Select value={thickness} onValueChange={setThickness}>
-                <SelectTrigger><SelectValue placeholder="Seleccionar grosor" /></SelectTrigger>
-                <SelectContent>
-                  {thicknessOptions.map(t => (
-                    <SelectItem key={t} value={String(t)}>{t} mm</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+
+            {/* Right Column: Image Preview & Status */}
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label>Vista Previa del Material</Label>
+                <div className="aspect-video relative rounded-xl overflow-hidden border bg-muted flex items-center justify-center">
+                  {selectedColor ? (
+                    <Image src={selectedColor.url_imagen} alt={selectedColor.nombre} fill className="object-cover" />
+                  ) : (
+                    <div className="flex flex-col items-center gap-2 text-muted-foreground">
+                      <ImageIcon className="h-8 w-8 opacity-20" />
+                      <span className="text-xs">Selecciona un color</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <Label>Estado de Calidad</Label>
+                <RadioGroup value={status} onValueChange={(v) => setStatus(v as SlabStatus)} disabled={hasDefects}>
+                  <div className="flex items-center space-x-2">
+                    <RadioGroupItem value="ok" id="status-ok" />
+                    <Label htmlFor="status-ok" className="cursor-pointer text-emerald-700 font-medium">Sin defectos (OK)</Label>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <RadioGroupItem value="defectuosa" id="status-def" />
+                    <Label htmlFor="status-def" className="cursor-pointer text-amber-700 font-medium">Con defectos</Label>
+                  </div>
+                </RadioGroup>
+              </div>
+
+              <div className="flex items-center space-x-2 pt-2">
+                <Checkbox id="defects" checked={hasDefects} onCheckedChange={(checked) => setHasDefects(!!checked)} />
+                <Label htmlFor="defects" className="cursor-pointer font-medium">Añadir detalles de defectos</Label>
+              </div>
             </div>
           </div>
 
-          {/* Has defects */}
-          <div className="flex items-center space-x-2 pt-2">
-            <Checkbox
-              id="has-defects"
-              checked={hasDefects}
-              onCheckedChange={(c) => { setHasDefects(!!c); if (!c) setDefects([]) }}
-            />
-            <Label htmlFor="has-defects" className="cursor-pointer">La plancha tiene defectos</Label>
-          </div>
-
-          {/* Defects list */}
+          {/* Defects Section */}
           {hasDefects && (
-            <div className="space-y-4 border rounded-lg p-4 bg-amber-50/50">
+            <div className="space-y-4 border-t pt-4">
               <div className="flex items-center justify-between">
-                <Label className="text-amber-900">Defectos</Label>
-                <Button variant="outline" size="sm" onClick={addDefect} className="border-amber-300 text-amber-700 hover:bg-amber-100">
-                  <Plus className="h-4 w-4 mr-1" />
-                  Añadir defecto
+                <h3 className="text-sm font-bold">Listado de Defectos</h3>
+                <Button type="button" variant="outline" size="sm" onClick={addDefect} className="h-8 gap-2">
+                  <Plus className="h-4 w-4" />
+                  Añadir
                 </Button>
               </div>
               
-              {defects.length === 0 && (
-                <p className="text-sm text-amber-700">Añade al menos un defecto</p>
-              )}
-              
-              {defects.map((defect, index) => (
-                <div key={index} className="space-y-3 p-3 bg-white rounded-lg border border-amber-200">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-medium">Defecto {index + 1}</span>
-                    <button onClick={() => removeDefect(index)} className="text-red-500 hover:text-red-700">
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                  
-                  <div className="space-y-2">
-                    <Label className="text-xs">Tipo de defecto</Label>
-                    <Select value={defect.type || "superficie"} onValueChange={(v) => updateDefect(index, "type", v)}>
-                      <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {(Object.keys(DEFECT_LABELS) as DefectType[]).map(dt => (
-                          <SelectItem key={dt} value={dt}>{DEFECT_LABELS[dt]}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  
-                  <div className="grid grid-cols-5 gap-2">
-                    <div className="space-y-1">
-                      <Label className="text-xs">X (cm)</Label>
-                      <Input
-                        type="number"
-                        min={0}
-                        value={defect.coordinates?.x || 0}
-                        onChange={(e) => updateDefect(index, "x", e.target.value)}
-                        className="h-8"
-                      />
+              <div className="space-y-3">
+                {defects.map((defect, index) => (
+                  <div key={index} className="grid grid-cols-1 md:grid-cols-6 gap-3 p-3 bg-amber-50 rounded-xl relative border border-amber-100">
+                    <div className="md:col-span-2 space-y-1">
+                      <Label className="text-[10px]">Tipo de Defecto</Label>
+                      <Select value={defect.type} onValueChange={(v) => updateDefect(index, "type", v)}>
+                        <SelectTrigger className="h-8">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {Object.entries(DEFECT_LABELS).map(([key, label]) => (
+                            <SelectItem key={key} value={key}>{label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
                     <div className="space-y-1">
-                      <Label className="text-xs">Y (cm)</Label>
-                      <Input
-                        type="number"
-                        min={0}
-                        value={defect.coordinates?.y || 0}
-                        onChange={(e) => updateDefect(index, "y", e.target.value)}
-                        className="h-8"
-                      />
+                      <Label className="text-[10px]">Coord X (cm)</Label>
+                      <Input type="number" className="h-8" value={defect.coordinates?.x} onChange={(e) => updateDefect(index, "coordinates.x", Number(e.target.value))} />
                     </div>
                     <div className="space-y-1">
-                      <Label className="text-xs">Ancho</Label>
-                      <Input
-                        type="number"
-                        min={1}
-                        value={defect.coordinates?.width || 10}
-                        onChange={(e) => updateDefect(index, "width", e.target.value)}
-                        className="h-8"
-                      />
+                      <Label className="text-[10px]">Coord Y (cm)</Label>
+                      <Input type="number" className="h-8" value={defect.coordinates?.y} onChange={(e) => updateDefect(index, "coordinates.y", Number(e.target.value))} />
                     </div>
                     <div className="space-y-1">
-                      <Label className="text-xs">Alto</Label>
-                      <Input
-                        type="number"
-                        min={1}
-                        value={defect.coordinates?.height || 10}
-                        onChange={(e) => updateDefect(index, "height", e.target.value)}
-                        className="h-8"
-                      />
+                      <Label className="text-[10px]">Área (cm²)</Label>
+                      <Input type="number" className="h-8" value={defect.area} onChange={(e) => updateDefect(index, "area", Number(e.target.value))} />
                     </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs">Area cm²</Label>
-                      <Input
-                        type="number"
-                        min={0.1}
-                        step={0.1}
-                        value={defect.area || ""}
-                        onChange={(e) => updateDefect(index, "area", e.target.value)}
-                        className="h-8"
-                        placeholder="0"
-                      />
+                    <div className="flex items-end justify-end">
+                      <Button type="button" variant="ghost" size="icon" onClick={() => removeDefect(index)} className="h-8 w-8 text-red-500">
+                        <X className="h-4 w-4" />
+                      </Button>
                     </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           )}
 
-          {/* Submit */}
           <div className="flex justify-end gap-3 pt-4 border-t">
-            <Button variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>
-            <Button
-              onClick={handleSubmit}
-              disabled={!isFormValid() || isSubmitting}
-              className="bg-[#1a1a1a] hover:bg-[#333]"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  Guardando...
-                </>
-              ) : (
-                <>
-                  <Plus className="h-4 w-4 mr-2" />
-                  Añadir plancha
-                </>
-              )}
+            <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={isSubmitting}>
+              Cancelar
+            </Button>
+            <Button type="submit" className="bg-[#1a1a1a] hover:bg-[#333] text-white min-w-[120px]" disabled={isSubmitting}>
+              {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+              {isSubmitting ? "Guardando..." : "Guardar Plancha"}
             </Button>
           </div>
-        </div>
+        </form>
       </DialogContent>
     </Dialog>
   )

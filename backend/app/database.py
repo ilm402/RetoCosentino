@@ -105,6 +105,18 @@ class Defecto(Base):
     placa         = relationship("Placa", back_populates="defectos")
 
 
+# ─── TABLA: CATALOGO (COLORES/MODELOS) ──────────────────────────────────
+
+class MaterialColor(Base):
+    __tablename__ = "material_colors"
+
+    id            = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    tipo          = Column(Enum(TipoMaterial), nullable=False)
+    nombre        = Column(String, nullable=False)          # ej. "Kedar"
+    url_imagen    = Column(Text, nullable=False)
+    creado_en     = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
 # ─── UTILIDADES ─────────────────────────────────────────────────────────
 
 def crear_tablas():

@@ -1,9 +1,10 @@
 "use client"
 
 import { cn } from "@/lib/utils"
-import { CheckCircle2, AlertTriangle } from "lucide-react"
+import { CheckCircle2, AlertTriangle, ChevronDown, ChevronUp } from "lucide-react"
 import type { SlabType, SlabStatus, DefectType } from "@/lib/types"
 import { DEFECT_LABELS } from "@/lib/types"
+import { useState } from "react"
 
 export type FilterType = SlabType | "all"
 export type StatusFilter = SlabStatus | "all"
@@ -16,6 +17,9 @@ interface FilterTabsProps {
   onStatusFilterChange: (filter: StatusFilter) => void
   defectFilter: DefectFilter
   onDefectFilterChange: (filter: DefectFilter) => void
+  colorFilter: string | "all"
+  onColorFilterChange: (color: string | "all") => void
+  availableColors: any[]
   counts: {
     all: number
     dekton: number
@@ -33,8 +37,13 @@ export function FilterTabs({
   onStatusFilterChange,
   defectFilter,
   onDefectFilterChange,
+  colorFilter,
+  onColorFilterChange,
+  availableColors,
   counts 
 }: FilterTabsProps) {
+  const [showColorDropdown, setShowColorDropdown] = useState(false)
+
   const typeTabs = [
     { id: "all" as const, label: "Todas", count: counts.all },
     { id: "dekton" as const, label: "Dekton", count: counts.dekton },
@@ -63,31 +72,84 @@ export function FilterTabs({
           <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Material</p>
           <div className="flex gap-1 p-1 bg-muted rounded-lg">
             {typeTabs.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => onFilterChange(tab.id)}
-                className={cn(
-                  "px-3 py-1.5 rounded-md text-sm font-medium transition-all flex items-center gap-2",
-                  activeFilter === tab.id
-                    ? "bg-[#1a1a1a] text-white shadow-sm"
-                    : "text-muted-foreground hover:text-foreground hover:bg-background"
-                )}
-              >
-                {tab.label}
-                <span
+              <div key={tab.id} className="relative flex items-center">
+                <button
+                  onClick={() => {
+                    onFilterChange(tab.id)
+                    if (tab.id === "all") onColorFilterChange("all")
+                  }}
                   className={cn(
-                    "px-1.5 py-0.5 rounded-full text-xs",
+                    "px-3 py-1.5 rounded-md text-sm font-medium transition-all flex items-center gap-2",
                     activeFilter === tab.id
-                      ? "bg-white/20 text-white"
-                      : "bg-muted-foreground/20"
+                      ? "bg-[#1a1a1a] text-white shadow-sm"
+                      : "text-muted-foreground hover:text-foreground hover:bg-background"
                   )}
                 >
-                  {tab.count}
-                </span>
-              </button>
+                  {tab.label}
+                  <span
+                    className={cn(
+                      "px-1.5 py-0.5 rounded-full text-xs",
+                      activeFilter === tab.id
+                        ? "bg-white/20 text-white"
+                        : "bg-muted-foreground/20"
+                    )}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+                
+                {tab.id !== "all" && activeFilter === tab.id && availableColors.length > 0 && (
+                  <button
+                    onClick={() => setShowColorDropdown(!showColorDropdown)}
+                    className="ml-1 p-1 hover:bg-white/10 rounded-md transition-colors"
+                  >
+                    {showColorDropdown ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         </div>
+        
+        {/* Desplegable de colores */}
+        {activeFilter !== "all" && showColorDropdown && availableColors.length > 0 && (
+          <div className="w-full flex flex-wrap gap-2 p-3 bg-white border rounded-xl shadow-sm animate-in fade-in slide-in-from-top-2">
+            <button
+              onClick={() => {
+                onColorFilterChange("all")
+                setShowColorDropdown(false)
+              }}
+              className={cn(
+                "px-3 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider transition-all",
+                colorFilter === "all" 
+                  ? "bg-[#1a1a1a] text-white" 
+                  : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+              )}
+            >
+              Todos los modelos
+            </button>
+            {availableColors.map((color) => (
+              <button
+                key={color.id}
+                onClick={() => {
+                  onColorFilterChange(color.nombre)
+                  setShowColorDropdown(false)
+                }}
+                className={cn(
+                  "px-3 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-2",
+                  colorFilter === color.nombre 
+                    ? "bg-[#1a1a1a] text-white shadow-md scale-105" 
+                    : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                )}
+              >
+                <div className="w-5 h-5 rounded-full overflow-hidden relative border border-white/20">
+                  <img src={color.url_imagen} alt="" className="w-full h-full object-cover" />
+                </div>
+                {color.nombre}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Filtro por estado */}
         <div className="space-y-1">
