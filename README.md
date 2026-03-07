@@ -38,6 +38,9 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
+# 2.5. Parar el proceso 8000 para asegurarnos que no este en uso
+Stop-Process -Id (Get-NetTCPConnection -LocalPort 8000).OwningProcess -Force
+
 # 3. Arrancar servidor
 uvicorn app.main:app --reload --port 8000
 

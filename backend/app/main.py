@@ -1,45 +1,38 @@
 """
-COSENTINO QUALITY VISION SYSTEM — API PRINCIPAL
-FastAPI backend para el sistema integrado Reto 5 + Reto 6
+COSENTINO QUALITY VISION SYSTEM — API
+FastAPI backend alineado al frontend v0
 
 Endpoints:
-  /placas           → gestión de placas
-  /inspecciones     → inspecciones
-  /defectos         → consulta de defectos
-  /referencias      → referencias de color del catálogo
-  /dashboard        → métricas agregadas para el frontend
+  GET  /placas              → listar todas las placas
+  POST /placas              → crear placa (con defectos opcionales)
+  GET  /placas/{id}         → obtener placa por ID
+  GET  /estadisticas        → resumen para dashboard
 """
 
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from typing import List, Optional
+from datetime import datetime, timezone
 import uuid
 
 from app.database import (
     crear_tablas, borrar_tablas, get_db,
-    Placa, Inspeccion, Defecto, ReferenciaColor,
-    EstadoInspeccion, TipoDefecto, GravedadDefecto,
+    Placa, Defecto, TipoMaterial, EstadoPlaca, TipoDefecto,
 )
-from app.schemas import (
-    PlacaCrear, PlacaOut, PlacaConUltimaInspeccion,
-    InspeccionCrear, InspeccionOut,
-    DefectoCrear, DefectoOut,
-    ReferenciaColorCrear, ReferenciaColorOut,
-    ResumenLote,
-)
+from app.schemas import PlacaCrear, PlacaOut
 
 # ─── App ───────────────────────────────────────────────────────────────
 
 app = FastAPI(
     title="Cosentino Quality Vision System",
     description="API para inspección de calidad de placas Silestone® y Dekton®",
-    version="2.0.0",
+    version="3.0.0",
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # En producción: ["https://tu-frontend.vercel.app"]
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -52,6 +45,44 @@ def startup():
     _seed_demo_data()
 
 
+# ─── Helpers de serialización ───────────────────────────────────────────
+
+def _placa_to_out(placa: Placa) -> dict:
+    """Convierte un ORM Placa al formato exacto que espera el frontend."""
+    defects = None
+    if placa.defectos:
+        defects = [
+            {
+                "type": d.tipo_defecto,
+                "coordinates": {
+                    "x": d.x,
+                    "y": d.y,
+                    "width": d.ancho,
+                    "height": d.alto,
+                },
+                "area": d.area,
+            }
+            for d in placa.defectos
+        ]
+
+    return {
+        "id": placa.id,
+        "type": placa.tipo,
+        "imageUrl": placa.url_imagen or "",
+        "name": placa.nombre,
+        "lot": placa.lote,
+        "tone": placa.tono,
+        "date": placa.fecha or "",
+        "time": placa.hora or "",
+        "status": placa.estado,
+        "size": placa.tamano,
+        "thickness": placa.espesor,
+        "defects": defects if defects else None,
+    }
+
+
+# ─── Endpoints ──────────────────────────────────────────────────────────
+
 @app.get("/", tags=["General"])
 def raiz():
     return {
@@ -61,374 +92,203 @@ def raiz():
     }
 
 
-# ─── PLACAS ─────────────────────────────────────────────────────────────
-
-@app.post("/placas", response_model=PlacaOut, tags=["Placas"])
-def crear_placa(placa: PlacaCrear, db: Session = Depends(get_db)):
-    """Registra una nueva placa en el sistema."""
-    db_placa = Placa(**placa.model_dump())
-    db.add(db_placa)
-    db.commit()
-    db.refresh(db_placa)
-    return db_placa
-
-
-@app.get("/placas", response_model=List[PlacaOut], tags=["Placas"])
+@app.get("/placas", tags=["Placas"])
 def listar_placas(
-    lote_id: Optional[str] = None,
-    tipo_material: Optional[str] = None,
-    skip: int = 0,
-    limit: int = 50,
+    tipo: Optional[str] = None,
+    estado: Optional[str] = None,
+    lote: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
-    """Lista placas con filtros opcionales."""
+    """Lista todas las placas con filtros opcionales."""
     query = db.query(Placa)
-    if lote_id:
-        query = query.filter(Placa.lote_id == lote_id)
-    if tipo_material:
-        query = query.filter(Placa.tipo_material == tipo_material)
-    return query.offset(skip).limit(limit).all()
+    if tipo:
+        query = query.filter(Placa.tipo == tipo)
+    if estado:
+        query = query.filter(Placa.estado == estado)
+    if lote:
+        query = query.filter(Placa.lote.ilike(f"%{lote}%"))
+    placas = query.order_by(Placa.creado_en.desc()).all()
+    return [_placa_to_out(p) for p in placas]
 
 
-@app.get("/placas/{placa_id}", response_model=PlacaConUltimaInspeccion, tags=["Placas"])
+@app.get("/placas/{placa_id}", tags=["Placas"])
 def obtener_placa(placa_id: str, db: Session = Depends(get_db)):
-    """Devuelve una placa con su última inspección."""
     placa = db.query(Placa).filter(Placa.id == placa_id).first()
     if not placa:
         raise HTTPException(404, "Placa no encontrada")
+    return _placa_to_out(placa)
 
-    ultima = (
-        db.query(Inspeccion)
-        .filter(Inspeccion.placa_id == placa_id)
-        .order_by(Inspeccion.creado_en.desc())
-        .first()
+
+@app.post("/placas", tags=["Placas"])
+def crear_placa(data: dict, db: Session = Depends(get_db)):
+    """
+    Crea una placa nueva. Acepta el formato del frontend directamente:
+    {type, lot, tone, size, thickness, status, imageUrl, name, defects}
+    """
+    now = datetime.now(timezone.utc)
+    fecha = now.strftime("%d/%m/%Y")
+    hora = now.strftime("%H:%M")
+
+    placa = Placa(
+        id=data.get("id", str(uuid.uuid4())),
+        tipo=data.get("type", "dekton"),
+        nombre=data.get("name"),
+        lote=data.get("lot", ""),
+        tono=data.get("tone", ""),
+        estado="defectuosa" if data.get("defects") else data.get("status", "ok"),
+        tamano=data.get("size", "320x140"),
+        espesor=data.get("thickness", 12),
+        url_imagen=data.get("imageUrl"),
+        fecha=data.get("date", fecha),
+        hora=data.get("time", hora),
     )
-    return {"placa": placa, "ultima_inspeccion": ultima}
+    db.add(placa)
+    db.flush()
 
-
-# ─── INSPECCIONES ───────────────────────────────────────────────────────
-
-@app.post("/inspecciones", response_model=InspeccionOut, tags=["Inspecciones"])
-def crear_inspeccion(data: InspeccionCrear, db: Session = Depends(get_db)):
-    """Crea una inspección con métricas ya calculadas."""
-    placa = db.query(Placa).filter(Placa.id == data.placa_id).first()
-    if not placa:
-        raise HTTPException(404, "Placa no encontrada")
-
-    estado = _calcular_estado(data, db)
-    puntuacion = _calcular_puntuacion(data)
-
-    inspeccion = Inspeccion(
-        **data.model_dump(),
-        estado=estado,
-        puntuacion_global=puntuacion,
-    )
-    db.add(inspeccion)
-    db.commit()
-    db.refresh(inspeccion)
-    return inspeccion
-
-
-@app.get("/inspecciones/{inspeccion_id}", response_model=InspeccionOut, tags=["Inspecciones"])
-def obtener_inspeccion(inspeccion_id: str, db: Session = Depends(get_db)):
-    insp = db.query(Inspeccion).filter(Inspeccion.id == inspeccion_id).first()
-    if not insp:
-        raise HTTPException(404, "Inspección no encontrada")
-    return insp
-
-
-@app.get("/placas/{placa_id}/inspecciones", response_model=List[InspeccionOut], tags=["Inspecciones"])
-def historial_inspecciones(placa_id: str, db: Session = Depends(get_db)):
-    """Historial completo de inspecciones de una placa."""
-    return (
-        db.query(Inspeccion)
-        .filter(Inspeccion.placa_id == placa_id)
-        .order_by(Inspeccion.creado_en.desc())
-        .all()
-    )
-
-
-# ─── DEFECTOS ───────────────────────────────────────────────────────────
-
-@app.post("/defectos", response_model=DefectoOut, tags=["Defectos"])
-def crear_defecto(defecto: DefectoCrear, db: Session = Depends(get_db)):
-    """Añade un defecto manualmente (corrección del operario)."""
-    db_defecto = Defecto(**defecto.model_dump())
-    db.add(db_defecto)
-    db.commit()
-    db.refresh(db_defecto)
-    return db_defecto
-
-
-@app.get("/inspecciones/{inspeccion_id}/defectos", response_model=List[DefectoOut], tags=["Defectos"])
-def listar_defectos(
-    inspeccion_id: str,
-    tipo_defecto: Optional[str] = None,
-    gravedad: Optional[str] = None,
-    db: Session = Depends(get_db),
-):
-    """Lista defectos de una inspección."""
-    query = db.query(Defecto).filter(Defecto.inspeccion_id == inspeccion_id)
-    if tipo_defecto:
-        query = query.filter(Defecto.tipo_defecto == tipo_defecto)
-    if gravedad:
-        query = query.filter(Defecto.gravedad == gravedad)
-    return query.all()
-
-
-# ─── REFERENCIAS DE COLOR ───────────────────────────────────────────────
-
-@app.post("/referencias", response_model=ReferenciaColorOut, tags=["Referencias"])
-def crear_referencia(ref: ReferenciaColorCrear, db: Session = Depends(get_db)):
-    """Registra un color de referencia del catálogo Cosentino."""
-    db_ref = ReferenciaColor(**ref.model_dump())
-    db.add(db_ref)
-    db.commit()
-    db.refresh(db_ref)
-    return db_ref
-
-
-@app.get("/referencias", response_model=List[ReferenciaColorOut], tags=["Referencias"])
-def listar_referencias(db: Session = Depends(get_db)):
-    return db.query(ReferenciaColor).all()
-
-
-# ─── DASHBOARD ──────────────────────────────────────────────────────────
-
-@app.get("/dashboard/lote/{lote_id}", response_model=ResumenLote, tags=["Dashboard"])
-def resumen_lote(lote_id: str, db: Session = Depends(get_db)):
-    """Resumen de calidad de un lote completo."""
-    placas = db.query(Placa).filter(Placa.lote_id == lote_id).all()
-    if not placas:
-        raise HTTPException(404, "Lote no encontrado")
-
-    conteo = {"aprobado": 0, "advertencia": 0, "rechazado": 0, "pendiente": 0}
-    valores_de = []
-    valores_punt = []
-    conteo_defectos: dict = {}
-
-    for placa in placas:
-        insp = (
-            db.query(Inspeccion)
-            .filter(Inspeccion.placa_id == placa.id)
-            .order_by(Inspeccion.creado_en.desc())
-            .first()
+    # Añadir defectos si los hay
+    defects = data.get("defects") or []
+    for d in defects:
+        coords = d.get("coordinates", {})
+        defecto = Defecto(
+            placa_id=placa.id,
+            tipo_defecto=d.get("type", "superficie"),
+            x=coords.get("x", 0),
+            y=coords.get("y", 0),
+            ancho=coords.get("width", 10),
+            alto=coords.get("height", 10),
+            area=d.get("area", 0),
         )
-        if insp:
-            conteo[insp.estado] += 1
-            if insp.delta_e_medio is not None:
-                valores_de.append(insp.delta_e_medio)
-            if insp.puntuacion_global is not None:
-                valores_punt.append(insp.puntuacion_global)
-            for d in insp.defectos:
-                conteo_defectos[d.tipo_defecto] = conteo_defectos.get(d.tipo_defecto, 0) + 1
-        else:
-            conteo["pendiente"] += 1
+        db.add(defecto)
 
-    mas_comun = max(conteo_defectos, key=conteo_defectos.get) if conteo_defectos else None
-
-    return ResumenLote(
-        lote_id=lote_id,
-        total_placas=len(placas),
-        aprobadas=conteo["aprobado"],
-        advertencias=conteo["advertencia"],
-        rechazadas=conteo["rechazado"],
-        pendientes=conteo["pendiente"],
-        delta_e_medio_lote=round(sum(valores_de) / len(valores_de), 3) if valores_de else None,
-        puntuacion_media=round(sum(valores_punt) / len(valores_punt), 1) if valores_punt else None,
-        defecto_mas_comun=mas_comun,
-    )
+    db.commit()
+    db.refresh(placa)
+    return _placa_to_out(placa)
 
 
-@app.get("/dashboard/estadisticas", tags=["Dashboard"])
-def estadisticas_globales(db: Session = Depends(get_db)):
-    """Estadísticas globales para la pantalla principal del dashboard."""
-    total_placas = db.query(Placa).count()
-    total_inspecciones = db.query(Inspeccion).count()
-
-    aprobadas = db.query(Inspeccion).filter(Inspeccion.estado == "aprobado").count()
-    advertencias = db.query(Inspeccion).filter(Inspeccion.estado == "advertencia").count()
-    rechazadas = db.query(Inspeccion).filter(Inspeccion.estado == "rechazado").count()
-
+@app.get("/estadisticas", tags=["Dashboard"])
+def estadisticas(db: Session = Depends(get_db)):
+    """Estadísticas globales para el dashboard."""
+    total = db.query(Placa).count()
+    dekton = db.query(Placa).filter(Placa.tipo == "dekton").count()
+    silestone = db.query(Placa).filter(Placa.tipo == "silestone").count()
+    ok = db.query(Placa).filter(Placa.estado == "ok").count()
+    defectuosa = db.query(Placa).filter(Placa.estado == "defectuosa").count()
     total_defectos = db.query(Defecto).count()
 
     return {
-        "total_placas": total_placas,
-        "total_inspecciones": total_inspecciones,
-        "distribucion_estado": {
-            "aprobadas": aprobadas,
-            "advertencias": advertencias,
-            "rechazadas": rechazadas,
-        },
+        "total": total,
+        "dekton": dekton,
+        "silestone": silestone,
+        "ok": ok,
+        "defectuosa": defectuosa,
         "total_defectos": total_defectos,
-        "tasa_aprobacion": round(aprobadas / total_inspecciones * 100, 1) if total_inspecciones else 0,
     }
 
 
-@app.get("/dashboard/recientes", tags=["Dashboard"])
-def inspecciones_recientes(limite: int = 10, db: Session = Depends(get_db)):
-    """Últimas inspecciones para el feed en tiempo real."""
-    inspecciones = (
-        db.query(Inspeccion)
-        .order_by(Inspeccion.creado_en.desc())
-        .limit(limite)
-        .all()
-    )
+# ─── Seed data (mismos datos que mock-data.ts del frontend) ─────────────
 
-    resultado = []
-    for insp in inspecciones:
-        placa = db.query(Placa).filter(Placa.id == insp.placa_id).first()
-        resultado.append({
-            "inspeccion_id":     insp.id,
-            "numero_serie":      placa.numero_serie if placa else "N/A",
-            "referencia_color":  placa.referencia_color if placa else "N/A",
-            "tipo_material":     placa.tipo_material if placa else "N/A",
-            "estado":            insp.estado,
-            "puntuacion_global": insp.puntuacion_global,
-            "delta_e_medio":     insp.delta_e_medio,
-            "num_defectos":      len(insp.defectos),
-            "creado_en":         insp.creado_en.isoformat(),
-        })
-
-    return resultado
-
-
-# ─── HELPERS ────────────────────────────────────────────────────────────
-
-def _calcular_estado(data: InspeccionCrear, db: Session) -> str:
-    if data.delta_e_medio is None:
-        return EstadoInspeccion.PENDIENTE
-
-    placa = db.query(Placa).filter(Placa.id == data.placa_id).first()
-    ref = (
-        db.query(ReferenciaColor)
-        .filter(ReferenciaColor.referencia_color == placa.referencia_color)
-        .first()
-    ) if placa else None
-
-    umbral_adv = ref.delta_e_advertencia if ref else 1.5
-    umbral_rec = ref.delta_e_rechazo if ref else 3.0
-
-    if data.delta_e_maximo and data.delta_e_maximo > umbral_rec:
-        return EstadoInspeccion.RECHAZADO
-    if data.delta_e_medio > umbral_adv:
-        return EstadoInspeccion.ADVERTENCIA
-    return EstadoInspeccion.APROBADO
-
-
-def _calcular_puntuacion(data: InspeccionCrear) -> Optional[float]:
-    if data.delta_e_medio is None:
-        return None
-    score = 100.0
-    score -= max(0.0, (data.delta_e_medio - 1.0) * 10)
-    return round(max(0.0, score), 1)
+IMG = {
+    "kedar": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Dekton-Kedar-bfafhk9UrtTfzJoCZXnbexgnWjco1X.avif",
+    "nebu": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Dekton-Nebu-6HLZcX6qPvMSELWSZcMPu9wk3cl3mp.avif",
+    "evok": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Dekton-Evok-Y8y8rgHrFyve3jYthyc9vEfp62ZsrM.avif",
+    "romanticAsh": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Silestone-RomanticAsh-mYTMflZoT2MyCGy9JVJVAanQPNvpbJ.avif",
+    "jardinEmerald": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Silestone-JardinEmerald-WbjDkCcVBOcgt4pak12SO94G7tH43H.avif",
+    "bronzeRivers": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Silestone-Bronze%20Rivers-iQj4ModeLcFFXuwKkrV0FudpUJ3xki.avif",
+    "calacattaTova": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Silestone-Calacatta%20Tova-Vx5DHQmR8gTyQbJovDX2eSDz603z6q.avif",
+}
 
 
 def _seed_demo_data():
-    """Inserta datos de demo en español para que el frontend tenga contenido."""
+    """Inserta los datos mock del frontend en Supabase."""
     from app.database import SessionLocal
 
     db = SessionLocal()
     try:
-        if db.query(ReferenciaColor).count() > 0:
-            return  # ya hay datos
+        if db.query(Placa).count() > 0:
+            return
 
-        # Referencias de color del catálogo Cosentino
-        refs = [
-            ReferenciaColor(
-                id=str(uuid.uuid4()), referencia_color="SL-Blanco-Zeus",
-                tipo_material="silestone", acabado="pulido",
-                lab_L=94.2, lab_a=-0.5, lab_b=2.1,
-                delta_e_advertencia=1.5, delta_e_rechazo=3.0,
-            ),
-            ReferenciaColor(
-                id=str(uuid.uuid4()), referencia_color="DK-Kelya",
-                tipo_material="dekton", acabado="natural",
-                lab_L=22.3, lab_a=0.8, lab_b=1.2,
-                delta_e_advertencia=1.5, delta_e_rechazo=3.0,
-            ),
-            ReferenciaColor(
-                id=str(uuid.uuid4()), referencia_color="SL-Gris-Expo",
-                tipo_material="silestone", acabado="suede",
-                lab_L=58.7, lab_a=-1.2, lab_b=-3.4,
-                delta_e_advertencia=1.5, delta_e_rechazo=3.0,
-            ),
+        slabs_data = [
+            # DEKTON · KEDAR
+            {"id": "dk-kedar-1", "type": "dekton", "imageUrl": IMG["kedar"], "name": "Kedar", "lot": "DK-KED-001", "tone": "1", "date": "06/03/2026", "time": "08:10", "status": "ok", "size": "320x140", "thickness": 12},
+            {"id": "dk-kedar-2", "type": "dekton", "imageUrl": IMG["kedar"], "name": "Kedar", "lot": "DK-KED-002", "tone": "1", "date": "06/03/2026", "time": "09:05", "status": "defectuosa", "size": "320x80", "thickness": 8,
+             "defects": [{"type": "superficie", "coordinates": {"x": 240, "y": 15, "width": 50, "height": 35}, "area": 17.5}]},
+            {"id": "dk-kedar-3", "type": "dekton", "imageUrl": IMG["kedar"], "name": "Kedar", "lot": "DK-KED-003", "tone": "1", "date": "05/03/2026", "time": "14:30", "status": "defectuosa", "size": "120x140", "thickness": 20,
+             "defects": [
+                 {"type": "estructural", "coordinates": {"x": 10, "y": 100, "width": 25, "height": 20}, "area": 5.0},
+                 {"type": "geometrico", "coordinates": {"x": 95, "y": 0, "width": 8, "height": 140}, "area": 11.2},
+             ]},
+            # DEKTON · NEBU
+            {"id": "dk-nebu-1", "type": "dekton", "imageUrl": IMG["nebu"], "name": "Nebu", "lot": "DK-NEB-001", "tone": "4", "date": "06/03/2026", "time": "10:20", "status": "ok", "size": "320x140", "thickness": 8},
+            {"id": "dk-nebu-2", "type": "dekton", "imageUrl": IMG["nebu"], "name": "Nebu", "lot": "DK-NEB-002", "tone": "4", "date": "05/03/2026", "time": "11:45", "status": "defectuosa", "size": "320x80", "thickness": 20,
+             "defects": [{"type": "patron", "coordinates": {"x": 80, "y": 10, "width": 70, "height": 45}, "area": 31.5}]},
+            {"id": "dk-nebu-3", "type": "dekton", "imageUrl": IMG["nebu"], "name": "Nebu", "lot": "DK-NEB-003", "tone": "4", "date": "04/03/2026", "time": "16:00", "status": "ok", "size": "120x140", "thickness": 12},
+            # DEKTON · EVOK
+            {"id": "dk-evok-1", "type": "dekton", "imageUrl": IMG["evok"], "name": "Evok", "lot": "DK-EVK-001", "tone": "6", "date": "06/03/2026", "time": "07:50", "status": "ok", "size": "320x140", "thickness": 20},
+            {"id": "dk-evok-2", "type": "dekton", "imageUrl": IMG["evok"], "name": "Evok", "lot": "DK-EVK-002", "tone": "6", "date": "05/03/2026", "time": "09:30", "status": "defectuosa", "size": "320x140", "thickness": 8,
+             "defects": [
+                 {"type": "superficie", "coordinates": {"x": 150, "y": 90, "width": 40, "height": 30}, "area": 12.0},
+                 {"type": "patron", "coordinates": {"x": 260, "y": 110, "width": 35, "height": 25}, "area": 8.75},
+             ]},
+            {"id": "dk-evok-3", "type": "dekton", "imageUrl": IMG["evok"], "name": "Evok", "lot": "DK-EVK-003", "tone": "6", "date": "04/03/2026", "time": "13:15", "status": "ok", "size": "320x80", "thickness": 12},
+            # SILESTONE · ROMANTIC ASH
+            {"id": "sl-rash-1", "type": "silestone", "imageUrl": IMG["romanticAsh"], "name": "Romantic Ash", "lot": "SL-RSH-001", "tone": "5", "date": "06/03/2026", "time": "08:40", "status": "ok", "size": "320x140", "thickness": 20},
+            {"id": "sl-rash-2", "type": "silestone", "imageUrl": IMG["romanticAsh"], "name": "Romantic Ash", "lot": "SL-RSH-002", "tone": "5", "date": "06/03/2026", "time": "10:55", "status": "defectuosa", "size": "320x80", "thickness": 12,
+             "defects": [{"type": "superficie", "coordinates": {"x": 190, "y": 30, "width": 45, "height": 30}, "area": 13.5}]},
+            {"id": "sl-rash-3", "type": "silestone", "imageUrl": IMG["romanticAsh"], "name": "Romantic Ash", "lot": "SL-RSH-003", "tone": "5", "date": "05/03/2026", "time": "15:20", "status": "ok", "size": "120x140", "thickness": 30},
+            # SILESTONE · JARDIN EMERALD
+            {"id": "sl-jem-1", "type": "silestone", "imageUrl": IMG["jardinEmerald"], "name": "Jardin Emerald", "lot": "SL-JEM-001", "tone": "3", "date": "06/03/2026", "time": "09:10", "status": "ok", "size": "320x140", "thickness": 12},
+            {"id": "sl-jem-2", "type": "silestone", "imageUrl": IMG["jardinEmerald"], "name": "Jardin Emerald", "lot": "SL-JEM-002", "tone": "3", "date": "05/03/2026", "time": "12:00", "status": "defectuosa", "size": "120x140", "thickness": 20,
+             "defects": [
+                 {"type": "patron", "coordinates": {"x": 30, "y": 50, "width": 55, "height": 40}, "area": 22.0},
+                 {"type": "estructural", "coordinates": {"x": 85, "y": 110, "width": 20, "height": 18}, "area": 3.6},
+             ]},
+            {"id": "sl-jem-3", "type": "silestone", "imageUrl": IMG["jardinEmerald"], "name": "Jardin Emerald", "lot": "SL-JEM-003", "tone": "3", "date": "04/03/2026", "time": "08:00", "status": "ok", "size": "320x80", "thickness": 30},
+            # SILESTONE · BRONZE RIVERS
+            {"id": "sl-brv-1", "type": "silestone", "imageUrl": IMG["bronzeRivers"], "name": "Bronze Rivers", "lot": "SL-BRV-001", "tone": "7", "date": "06/03/2026", "time": "11:30", "status": "ok", "size": "320x140", "thickness": 30},
+            {"id": "sl-brv-2", "type": "silestone", "imageUrl": IMG["bronzeRivers"], "name": "Bronze Rivers", "lot": "SL-BRV-002", "tone": "7", "date": "05/03/2026", "time": "14:10", "status": "defectuosa", "size": "320x80", "thickness": 20,
+             "defects": [{"type": "geometrico", "coordinates": {"x": 0, "y": 60, "width": 12, "height": 20}, "area": 2.4}]},
+            {"id": "sl-brv-3", "type": "silestone", "imageUrl": IMG["bronzeRivers"], "name": "Bronze Rivers", "lot": "SL-BRV-003", "tone": "7", "date": "03/03/2026", "time": "16:45", "status": "defectuosa", "size": "120x140", "thickness": 12,
+             "defects": [
+                 {"type": "superficie", "coordinates": {"x": 45, "y": 20, "width": 30, "height": 25}, "area": 7.5},
+                 {"type": "patron", "coordinates": {"x": 70, "y": 90, "width": 40, "height": 30}, "area": 12.0},
+             ]},
+            # SILESTONE · CALACATTA TOVA
+            {"id": "sl-ctv-1", "type": "silestone", "imageUrl": IMG["calacattaTova"], "name": "Calacatta Tova", "lot": "SL-CTV-001", "tone": "9", "date": "06/03/2026", "time": "07:30", "status": "ok", "size": "320x140", "thickness": 20},
+            {"id": "sl-ctv-2", "type": "silestone", "imageUrl": IMG["calacattaTova"], "name": "Calacatta Tova", "lot": "SL-CTV-002", "tone": "9", "date": "06/03/2026", "time": "13:00", "status": "ok", "size": "320x80", "thickness": 30},
+            {"id": "sl-ctv-3", "type": "silestone", "imageUrl": IMG["calacattaTova"], "name": "Calacatta Tova", "lot": "SL-CTV-003", "tone": "9", "date": "05/03/2026", "time": "10:05", "status": "defectuosa", "size": "120x140", "thickness": 12,
+             "defects": [{"type": "estructural", "coordinates": {"x": 55, "y": 75, "width": 22, "height": 18}, "area": 3.96}]},
         ]
 
-        placas = [
-            Placa(
-                id=str(uuid.uuid4()), lote_id="DKT-2026-003",
-                numero_serie="DKT-2026-003-0001", tipo_material="dekton",
-                referencia_color="DK-Kelya", ancho_mm=3200, alto_mm=1440, espesor_mm=12,
-            ),
-            Placa(
-                id=str(uuid.uuid4()), lote_id="DKT-2026-003",
-                numero_serie="DKT-2026-003-0002", tipo_material="dekton",
-                referencia_color="DK-Kelya", ancho_mm=3200, alto_mm=1440, espesor_mm=12,
-            ),
-            Placa(
-                id=str(uuid.uuid4()), lote_id="SL-2026-011",
-                numero_serie="SL-2026-011-0001", tipo_material="silestone",
-                referencia_color="SL-Blanco-Zeus", ancho_mm=3250, alto_mm=1590, espesor_mm=20,
-            ),
-        ]
-
-        for r in refs:
-            db.add(r)
-        for s in placas:
-            db.add(s)
-        db.commit()
-
-        # Inspecciones de demo
-        datos_insp = [
-            (placas[0].id, "aprobado", 95.0, 0.8, 1.2, 0.3),
-            (placas[1].id, "advertencia", 72.0, 1.8, 2.9, 0.6),
-            (placas[2].id, "rechazado", 45.0, 3.4, 5.1, 1.2),
-        ]
-
-        insp_ids = []
-        for placa_id, estado, score, de_medio, de_max, de_std in datos_insp:
-            placa = next(p for p in placas if p.id == placa_id)
-            ref = next((r for r in refs if r.referencia_color == placa.referencia_color), refs[0])
-            insp = Inspeccion(
-                id=str(uuid.uuid4()), placa_id=placa_id,
-                tipo_inspeccion="entrada", camara_id="CAM-HYPER-01",
-                estado=estado, puntuacion_global=score,
-                delta_e_medio=de_medio, delta_e_maximo=de_max, delta_e_desviacion=de_std,
-                lab_L_medio=ref.lab_L + 0.5, lab_a_medio=ref.lab_a, lab_b_medio=ref.lab_b,
-                parche_gris_aplicado=True,
+        for slab in slabs_data:
+            placa = Placa(
+                id=slab["id"],
+                tipo=slab["type"],
+                nombre=slab.get("name"),
+                lote=slab["lot"],
+                tono=slab["tone"],
+                estado=slab["status"],
+                tamano=slab["size"],
+                espesor=slab["thickness"],
+                url_imagen=slab.get("imageUrl"),
+                fecha=slab.get("date"),
+                hora=slab.get("time"),
             )
-            db.add(insp)
+            db.add(placa)
             db.flush()
-            insp_ids.append(insp.id)
 
-        # Defectos de demo
-        demo_defectos = [
-            Defecto(
-                id=str(uuid.uuid4()), inspeccion_id=insp_ids[1],
-                tipo_defecto="desviacion_tonal", gravedad="media",
-                confianza=0.88, x_mm=450.0, y_mm=320.0,
-                ancho_mm=120.0, alto_mm=80.0, area_mm2=9600.0,
-                delta_e_local=2.1, descripcion="Desviación tonal leve en zona central",
-            ),
-            Defecto(
-                id=str(uuid.uuid4()), inspeccion_id=insp_ids[2],
-                tipo_defecto="arañazo", gravedad="alta",
-                confianza=0.95, x_mm=780.0, y_mm=190.0,
-                ancho_mm=340.0, alto_mm=4.0, area_mm2=1360.0,
-                descripcion="Arañazo lineal profundo",
-            ),
-            Defecto(
-                id=str(uuid.uuid4()), inspeccion_id=insp_ids[2],
-                tipo_defecto="error_impresion", gravedad="alta",
-                confianza=0.82, x_mm=1200.0, y_mm=700.0,
-                ancho_mm=200.0, alto_mm=200.0, area_mm2=40000.0,
-                descripcion="Patrón de impresión incorrecto en zona inferior derecha",
-            ),
-        ]
-        for d in demo_defectos:
-            db.add(d)
+            for d in slab.get("defects", []):
+                coords = d["coordinates"]
+                defecto = Defecto(
+                    placa_id=placa.id,
+                    tipo_defecto=d["type"],
+                    x=coords["x"],
+                    y=coords["y"],
+                    ancho=coords["width"],
+                    alto=coords["height"],
+                    area=d["area"],
+                )
+                db.add(defecto)
+
         db.commit()
-
     finally:
         db.close()
