@@ -226,6 +226,7 @@ export function DesignerSearch({ slabs }: DesignerSearchProps) {
   const [colorFilter, setColorFilter] = useState<string | "all">("all")
   const [availableColors, setAvailableColors] = useState<any[]>([])
   const [activeTool, setActiveTool] = useState<Tool>("rect")
+  const [toneFilter, setToneFilter] = useState<string>("all")
   const [shapes, setShapes] = useState<Shape[]>([])
 
   // Fetch available colors when material changes
@@ -489,6 +490,9 @@ export function DesignerSearch({ slabs }: DesignerSearchProps) {
       // Color filter
       if (colorFilter !== "all" && slab.name?.toLowerCase() !== colorFilter.toLowerCase()) return false
 
+      // Tone filter
+      if (toneFilter !== "all" && slab.tone !== toneFilter) return false
+
       const defects = slab.defects?.map(d => d.coordinates) ?? []
 
       // Slide the selection over the slab
@@ -571,6 +575,19 @@ export function DesignerSearch({ slabs }: DesignerSearchProps) {
                   <SelectItem value="all">Todos los grosores</SelectItem>
                   {thicknessOptions.map(t => (
                     <SelectItem key={t} value={String(t)}>{t} mm</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-3">
+              <Label className="text-sm font-medium">Filtrar por tono</Label>
+              <Select value={toneFilter} onValueChange={setToneFilter}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todos los tonos</SelectItem>
+                  {availableTones.map(t => (
+                    <SelectItem key={t} value={t}>Tono {t}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>

@@ -25,6 +25,8 @@ export function SlabGrid({ slabs, setSlabs, onAddSlab }: SlabGridProps) {
   const [colorFilter, setColorFilter] = useState<string | "all">("all")
   const [showFilters, setShowFilters] = useState(false)
   const [activeToday, setActiveToday] = useState(false)
+  const [editingSlab, setEditingSlab] = useState<Slab | null>(null)
+  const [isEditDialogOpen, setIsEditDialogOpen] = useState(false)
 
   const todayStr = new Date().toLocaleDateString("es-ES", {
     day: "2-digit",
@@ -109,6 +111,13 @@ export function SlabGrid({ slabs, setSlabs, onAddSlab }: SlabGridProps) {
 
   const handleEditSlab = (updatedSlab: Slab) => {
     setSlabs(prev => prev.map(s => s.id === updatedSlab.id ? updatedSlab : s))
+    setEditingSlab(null)
+    setIsEditDialogOpen(false)
+  }
+
+  const startEditSlab = (slab: Slab) => {
+    setEditingSlab(slab)
+    setIsEditDialogOpen(true)
   }
 
   return (
@@ -234,10 +243,21 @@ export function SlabGrid({ slabs, setSlabs, onAddSlab }: SlabGridProps) {
               key={slab.id} 
               slab={slab} 
               onDelete={handleDeleteSlab}
-              onEdit={handleEditSlab}
+              onEdit={startEditSlab}
             />
           ))}
         </div>
+      )}
+
+      {/* 5. Diálogo de edición (se abre desde las tarjetas) */}
+      {editingSlab && (
+        <AddSlabDialog
+          mode="edit"
+          slab={editingSlab}
+          open={isEditDialogOpen}
+          onOpenChange={setIsEditDialogOpen}
+          onAddSlab={handleEditSlab}
+        />
       )}
     </div>
   )

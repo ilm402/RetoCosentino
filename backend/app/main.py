@@ -82,7 +82,8 @@ def raiz():
 
 @app.get("/placas", tags=["Placas"])
 def listar_placas(tipo: Optional[str] = None, db: Session = Depends(get_db)):
-    query = db.query(Placa)
+    from sqlalchemy.orm import joinedload
+    query = db.query(Placa).options(joinedload(Placa.defectos))
     if tipo:
         query = query.filter(Placa.tipo == tipo)
     placas = query.order_by(Placa.creado_en.desc()).all()
@@ -228,10 +229,10 @@ IMG = {
     "kedar": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Dekton-Kedar-bfafhk9UrtTfzJoCZXnbexgnWjco1X.avif",
     "nebu": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Dekton-Nebu-6HLZcX6qPvMSELWSZcMPu9wk3cl3mp.avif",
     "evok": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Dekton-Evok-Y8y8rgHrFyve3jYthyc9vEfp62ZsrM.avif",
-    "romanticAsh": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Silestone-RomanticAsh-mYTMflZoT2MyCGy9JVJVAanQPNvpbJ.avif",
-    "jardinEmerald": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Silestone-JardinEmerald-WbjDkCcVBOcgt4pak12SO94G7tH43H.avif",
-    "bronzeRivers": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Silestone-Bronze%20Rivers-iQj4ModeLcFFXuwKkrV0FudpUJ3xki.avif",
-    "calacattaTova": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Silestone-Calacatta%20Tova-Vx5DHQmR8gTyQbJovDX2eSDz603z6q.avif",
+    "romanticash": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Silestone-RomanticAsh-mYTMflZoT2MyCGy9JVJVAanQPNvpbJ.avif",
+    "jardinemerald": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Silestone-JardinEmerald-WbjDkCcVBOcgt4pak12SO94G7tH43H.avif",
+    "bronzerivers": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Silestone-Bronze%20Rivers-iQj4ModeLcFFXuwKkrV0FudpUJ3xki.avif",
+    "calacattatova": "https://hebbkx1anhila5yf.public.blob.vercel-storage.com/Silestone-Calacatta%20Tova-Vx5DHQmR8gTyQbJovDX2eSDz603z6q.avif",
 }
 
 def _seed_demo_data():
